@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101612">
+<title>FORGE Workout Tracker</title>
+<style>
+*{box-sizing:border-box}
+body{
+background:#101612;
+color:white;
+font-family:system-ui,sans-serif;
+margin:0;
+padding:20px 15px 100px
+}
+h1{color:#8ae6a2;font-size:38px;margin:0}
+small{color:#a5b5aa}
+.card{
+background:#19241d;
+border:1px solid #35463b;
+border-radius:15px;
+padding:15px;
+margin:12px 0
+}
+button,input,select,textarea{
+font:inherit;
+padding:12px;
+border-radius:9px
+}
+button{
+background:#8ae6a2;
+color:#101612;
+border:0;
+font-weight:bold;
+margin:4px;
+cursor:pointer
+}
+input,select,textarea{
+background:#101612;
+color:white;
+border:1px solid #405047;
+width:100%;
+min-width:0
+}
+.set{
+display:grid;
+grid-template-columns:20px 1fr 1fr 65px;
+gap:6px;
+align-items:center;
+margin:8px 0
+}
+nav{
+position:fixed;
+bottom:0;
+left:0;
+right:0;
+background:#19241d;
+display:flex;
+justify-content:space-around;
+padding:10px 0;
+border-top:1px solid #405047
+}
+nav button{
+background:none;
+color:#8ae6a2;
+font-size:12px;
+padding:6px
+}
+#timer{font-size:40px;color:#8ae6a2}
+.bar{
+background:#8ae6a2;
+height:12px;
+border-radius:6px
+}
+</style>
+</head>
+<body>
+
+<small>PERSONAL TRAINING LOG</small>
+<h1>FORGE.</h1>
+<div id="app"></div>
+
+<nav>
+<button onclick="train()">TRAIN</button>
+<button onclick="routinesPage()">ROUTINES</button>
+<button onclick="progress()">PROGRESS</button>
+<button onclick="past()">HISTORY</button>
+</nav>
+
+<script>
+const app=document.getElementById('app');
+
+const load=(k,d)=>{
+try{
+return JSON.parse(localStorage.getItem('forge-'+k))??d
+}catch{return d}
+};
+
+let routines=load('routines',[
+{
+name:'Upper A',
+exercises:[
+'Flat DB bench press',
+'Incline DB press',
+'Pull-ups',
+'Seated cable row',
+'DB lateral raise'
+]
+},
+{
+name:'Lower A',
+exercises:[
+'Leg press',
+'Leg extensions',
+'Hamstring curls',
+'Calf raises'
+]
+}
+]);
+
+let historyData=load('history',[]);
+let active=load('active',null);
+let end=0,rest=120;
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({
+'&':'&amp;',
+'<':'&lt;',
+'>':'&gt;',
+'"':'&quot;',
+"'":'&#39;'
+}[c]));
+
+function save(){
+localStorage.setItem('forge-routines',JSON.stringify(routines));
+localStorage.setItem('forge-history',JSON.stringify(historyData));
+localStorage.setItem('forge-active',JSON.stringify(active));
+}
+
+function start(){
+let r=routines[document.getElementById('routine').value];
+if(!r)return;
+
+active={
+name:r.name,
+date:new Date().toISOString(),
+exercises:r.exercises.map(name=>{
+let prev=historyData.flatMap(w=>w.exercises)
+.filter(e=>e.name===name).at(-1);
+
+return {
+name,
+sets:Array.from({length:3},(_,i)=>({
+kg:prev?.sets[i]?.kg??'',
+reps:prev?.sets[i]?.reps??'',
+done:false
+}))
+};
+})
+};
+
+save();
+train();
+}
+
+function train(){
+if(!active){
+app.innerHTML=`
+<h2>Start workout</h2>
+<div class="card">
+<select id="routine">
+${routines.map((r,i)=>
+`<option value="${i}">${esc(r.name)}</option>`
+).join('')}
+</select>
+<button onclick="start()">Start workout</button>
+</div>`;
+return;
+}
+
+app.innerHTML=`
+<h2>${esc(active.name)}</h2>
+<div class="card">
+<small>REST TIMER</small>
+<div id="timer">00:00</div>
+<button onclick="timer(60)">60s</button>
+<button onclick="timer(120)">120s</button>
+<button onclick="timer(180)">180s</button>
+<button onclick="end=0;tick()">Stop</button>
+</div>
+`+active.exercises.map((e,i)=>`
+<div class="card">
+<b>${esc(e.name)}</b>
+<p><small>Weight (kg) / Reps / Log</small></p>
+
+${e.sets.map((s,j)=>`
+<div class="set">
+<span>${j+1}</span>
+
+<input type="number"
+min="0"
+step="0.5"
+placeholder="kg"
+value="${esc(s.kg)}"
+aria-label="Weight"
+oninput="edit(${i},${j},'kg',this)">
+
+<input type="number"
+min="1"
+placeholder="Reps"
+value="${esc(s.reps)}"
+aria-label="Repetitions"
+oninput="edit(${i},${j},'reps',this)">
+
+<button onclick="log(${i},${j})">
+${s.done?'✓':'Log'}
+</button>
+</div>
+`).join('')}
+
+<button onclick="add(${i})">+ Set</button>
+</div>
+`).join('')+
+
+`<button onclick="finish()">Finish workout</button>
+<button onclick="discard()">Discard</button>`;
+
+tick();
+}
+
+function edit(i,j,k,input){
+let s=active.exercises[i].sets[j];
+s[k]=input.value;
+s.done=false;
+input.parentElement.querySelector('button').textContent='Log';
+save();
+}
+
+function add(i){
+active.exercises[i].sets.push({
+kg:'',
+reps:'',
+done:false
+});
+save();
+train();
+}
+
+function log(i,j){
+let s=active.exercises[i].sets[j];
+
+if(s.done){
+s.done=false;
+save();
+train();
+return;
+}
+
+if(
+s.kg===''||
+Number(s.kg)<0||
+Number(s.reps)<=0||
+!Number.isInteger(Number(s.reps))
+){
+alert('Enter weight and reps. Use 0 kg for bodyweight.');
+return;
+}
+
+s.done=true;
+save();
+timer(rest);
+train();
+}
+
+function timer(s){
+rest=s;
+end=Date.now()+s*1000;
+tick();
+}
+
+function tick(){
+let s=Math.max(0,Math.ceil((end-Date.now())/1000));
+let el=document.getElementById('timer');
+
+if(el){
+el.textContent=
+String(Math.floor(s/60)).padStart(2,'0')+
+':'+
+String(s%60).padStart(2,'0');
+}
+
+if(end&&s===0){
+end=0;
+if(navigator.vibrate){
+navigator.vibrate([200,100,200]);
+}
+}
+}
+
+setInterval(tick,250);
+
+function finish(){
+let exercises=active.exercises.map(e=>({
+name:e.name,
+sets:e.sets.filter(s=>s.done)
+})).filter(e=>e.sets.length);
+
+if(!exercises.length){
+alert('Log at least one set first.');
+return;
+}
+
+historyData.push({...active,exercises});
+active=null;
+end=0;
+save();
+past();
+}
+
+function discard(){
+if(confirm('Discard workout?')){
+active=null;
+end=0;
+save();
+train();
+}
+}
+
+function routinesPage(){
+app.innerHTML='<h2>Routines</h2>'+
+routines.map((r,i)=>`
+<div class="card">
+<b>${esc(r.name)}</b>
+<p>${r.exercises.map(esc).join('<br>')}</p>
+<button onclick="change(${i})">Edit</button>
+<button onclick="removeRoutine(${i})">Delete</button>
+</div>
+`).join('')+
+`
+<div class="card">
+<h3>New routine</h3>
+<input id="name" placeholder="Routine name">
+<p>One exercise per line</p>
+<textarea id="exercises" rows="6"></textarea>
+<button onclick="createRoutine()">Save routine</button>
+</div>`;
+}
+
+function createRoutine(){
+let name=document.getElementById('name').value.trim();
+
+let exercises=document.getElementById('exercises')
+.value.split('\n')
+.map(x=>x.trim())
+.filter(Boolean);
+
+if(!name||!exercises.length){
+alert('Enter a name and exercises.');
+return;
+}
+
+routines.push({name,exercises});
+save();
+routinesPage();
+}
+
+function change(i){
+let name=prompt('Routine name',routines[i].name);
+if(!name?.trim())return;
+
+let raw=prompt(
+'Exercises separated by commas',
+routines[i].exercises.join(', ')
+);
+
+if(!raw)return;
+
+let exercises=raw.split(',')
+.map(x=>x.trim())
+.filter(Boolean);
+
+if(!exercises.length)return;
+
+routines[i]={name:name.trim(),exercises};
+
+save();
+routinesPage();
+}
+
+function removeRoutine(i){
+if(confirm('Delete this routine?')){
+routines.splice(i,1);
+save();
+routinesPage();
+}
+}
+
+function volume(w){
+return w.exercises.reduce(
+(a,e)=>a+e.sets.reduce(
+(b,s)=>b+Number(s.kg)*Number(s.reps),0
+),0);
+}
+
+function past(){
+app.innerHTML='<h2>Workout history</h2>'+
+
+(historyData.slice().reverse().map(w=>`
+<div class="card">
+<b>${esc(w.name)}</b>
+<p>${new Date(w.date).toLocaleDateString('en-GB')}</p>
+
+${w.exercises.map(e=>`
+<p>${esc(e.name)}<br>
+<small>
+${e.sets.map(s=>
+`${esc(s.kg)} kg × ${esc(s.reps)}`
+).join(' · ')}
+</small>
+</p>
+`).join('')}
+
+<small>External load volume: ${volume(w)} kg</small>
+</div>
+`).join('')||'<p>No workouts recorded yet.</p>')+
+
+'<button onclick="backup()">Export backup</button>'+
+'<button onclick="document.getElementById(\'restoreFile\').click()">Restore backup</button>'+
+'<input id="restoreFile" type="file" accept=".json" hidden onchange="restoreBackup(this)">';
+}
+
+function progress(){
+let records=new Map();
+
+historyData.forEach(w=>
+w.exercises.forEach(e=>
+e.sets.forEach(s=>
+records.set(
+e.name,
+Math.max(records.get(e.name)??0,Number(s.kg))
+)
+)
+)
+);
+
+let recent=historyData.slice(-10);
+let max=Math.max(1,...recent.map(volume));
+
+app.innerHTML=`
+<h2>Progress</h2>
+
+<div class="card">
+<small>COMPLETED WORKOUTS</small>
+<h1>${historyData.length}</h1>
+</div>
+
+<div class="card">
+<h3>Training volume</h3>
+
+${recent.map(w=>`
+<p>
+${new Date(w.date).toLocaleDateString('en-GB')}
+· ${volume(w)} kg
+</p>
+<div class="bar" style="width:${100*volume(w)/max}%"></div>
+`).join('')||'No data yet.'}
+</div>
+
+<div class="card">
+<h3>Personal records</h3>
+${Array.from(records).map(([name,kg])=>
+`<p>${esc(name)}: ${kg} kg</p>`
+).join('')||'No records yet.'}
+</div>`;
+}
+
+function backup(){
+let blob=new Blob(
+[JSON.stringify({routines,history:historyData,active},null,2)],
+{type:'application/json'}
+);
+
+let url=URL.createObjectURL(blob);
+let a=document.createElement('a');
+
+a.href=url;
+a.download='forge-backup.json';
+a.click();
+
+setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+async function restoreBackup(input){
+try{
+let file=input.files[0];
+if(!file)return;
+let data=JSON.parse(await file.text());
+
+if(!Array.isArray(data.routines)||!Array.isArray(data.history)){
+throw new Error('Invalid backup');
+}
+
+if(confirm('Replace current workout data with this backup?')){
+routines=data.routines;
+historyData=data.history;
+active=null;
+save();
+train();
+}
+
+}catch{
+alert('Unable to restore backup.');
+}
+}
+
+train();
+</script>
+</body>
+</html>
